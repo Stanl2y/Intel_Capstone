@@ -1,0 +1,88 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-capstone}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-capstone}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://postgres:postgres@db:5432/capstone}
+      UPLOAD_DIR: ${UPLOAD_DIR:-/data/uploads}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_BASE_URL: ${GEMINI_BASE_URL:-https://generativelanguage.googleapis.com}
+      GEMINI_ENDPOINT_PATH: ${GEMINI_ENDPOINT_PATH:-}
+      GEMINI_AUTH_MODE: ${GEMINI_AUTH_MODE:-auto}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3-flash-preview}
+      COHERE_API_KEY: ${COHERE_API_KEY:-}
+      COHERE_MODEL: ${COHERE_MODEL:-command-a-03-2025}
+      GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-180}
+      GEMINI_MAX_SOURCE_CHARS: ${GEMINI_MAX_SOURCE_CHARS:-12000}
+      GEMINI_MAX_OUTPUT_TOKENS: ${GEMINI_MAX_OUTPUT_TOKENS:-16384}
+      GEMINI_BATCH_SIZE: ${GEMINI_BATCH_SIZE:-4}
+      QWEN_TTS_MODEL_PATH: ${QWEN_TTS_MODEL_PATH:-}
+      QWEN_TTS_DEVICE_MAP: ${QWEN_TTS_DEVICE_MAP:-auto}
+      QWEN_TTS_DTYPE: ${QWEN_TTS_DTYPE:-bfloat16}
+      QWEN_TTS_ATTN_IMPLEMENTATION: ${QWEN_TTS_ATTN_IMPLEMENTATION:-sdpa}
+      QWEN_TTS_LANGUAGE: ${QWEN_TTS_LANGUAGE:-ko}
+      QWEN_TTS_X_VECTOR_ONLY_MODE: ${QWEN_TTS_X_VECTOR_ONLY_MODE:-false}
+      ALLOW_BROWSER_TTS_FALLBACK: ${ALLOW_BROWSER_TTS_FALLBACK:-true}
+      WHISPER_MODEL_SIZE: ${WHISPER_MODEL_SIZE:-}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-auto}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - backend_uploads:/data/uploads
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    command: sh -lc "if [ ! -d node_modules/next ]; then npm ci; fi && npm run dev -- --hostname 0.0.0.0 --port 3000"
+
+volumes:
+  pg_data:
+  backend_uploads:
